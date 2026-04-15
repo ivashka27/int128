@@ -1,37 +1,48 @@
 #pragma once
+
+#include <cstdint>
+#include <iosfwd>
 #include <string>
-#include <ostream>
+#include <string_view>
 
-
-class int128 {
-private:
-    u_int64_t lo;
-    u_int64_t hi; 
+class Int128 {
 public:
-    int128();
-    int128(int64_t number);
-    int128(std::string_view number);
-    std::string str();
+    Int128();
+    Int128(int64_t value);
+    explicit Int128(std::string_view value);
+    Int128(uint64_t low, uint64_t high, bool negative = false);
 
-    operator double() const;
-    operator int64_t() const;
+    explicit operator int64_t() const;
+    explicit operator double() const;
 
-    int128 operator+ (const int128 & other);
-    int128 operator+= (const int128 & other);
+    std::string str() const;
 
-    int128 operator- (const int128 & other);
-    int128 operator-= (const int128 & other);
+    Int128& operator+=(const Int128& other);
+    Int128& operator-=(const Int128& other);
+    Int128& operator*=(const Int128& other);
+    Int128& operator/=(const Int128& other);
 
-    int128 operator* (const int128 & other);
-    int128 operator*= (const int128 & other);
+    Int128 operator-() const;
 
-    int128 operator/ (const int128 & other);
-    int128 operator/= (const int128 & other);
+    friend Int128 operator+(Int128 lhs, const Int128& rhs);
+    friend Int128 operator-(Int128 lhs, const Int128& rhs);
+    friend Int128 operator*(Int128 lhs, const Int128& rhs);
+    friend Int128 operator/(Int128 lhs, const Int128& rhs);
 
-    int128 operator- ();
+    friend bool operator==(const Int128& lhs, const Int128& rhs);
+    friend bool operator!=(const Int128& lhs, const Int128& rhs);
 
-    bool operator== (const int128 & other);
-    bool operator!= (const int128 & other);
+    friend std::ostream& operator<<(std::ostream& out, const Int128& value);
+
+private:
+    uint64_t low_;
+    uint64_t high_;
+    bool negative_;
+
+    static Int128 FromUnsignedMagnitude(unsigned __int128 magnitude, bool negative);
+    unsigned __int128 Magnitude() const;
+    bool IsZero() const;
+    void NormalizeZero();
 };
 
-std::ostream& operator<< (std::ostream & out, const int128 & val) const;
+using int128 = Int128;
