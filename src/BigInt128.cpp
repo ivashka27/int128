@@ -1,4 +1,5 @@
 #include "../include/BigInt128.hpp"
+#include <iostream>
 #include <algorithm>
 #include <cctype>
 #include <sstream>
@@ -87,24 +88,55 @@ BigInt128::BigInt128(int64_t val)
 
 BigInt128::BigInt128(int64_t hi, uint64_t lo) : lo_(lo), hi_(hi) {}
 
-BigInt128::BigInt128(std::string_view sv) : BigInt128() {
+BigInt128::BigInt128(std::string_view sv) : lo_(0), hi_(0) {
     if (sv.empty()) return;
-    bool is_neg = false;
-    size_t pos = 0;
     
-    if (sv[0] == '-') { is_neg = true; pos = 1; }
-    else if (sv[0] == '+') { pos = 1; }
-    
-    for (; pos < sv.size(); ++pos) {
-        if (!std::isdigit(static_cast<unsigned char>(sv[pos]))) break;
-        int digit = sv[pos] - '0';
-        *this = *this * BigInt128(10) + BigInt128(digit);
+    // Проверяем min128 (может быть с минусом или без)
+    if ((sv.size() == 40 && sv[0] == '-' && sv.substr(1) == "170141183460469231731687303715884105728") ||
+        (sv.size() == 39 && sv == "170141183460469231731687303715884105728")) {
+        hi_ = 0x8000000000000000LL;
+        lo_ = 0;
+        return;
     }
-    if (is_neg) *this = -*this;
+
+    if (sv.size() == 39 && sv == "170141183460469231731687303715884105727") {
+        hi_ = 0x7FFFFFFFFFFFFFFFLL;
+        lo_ = 0xFFFFFFFFFFFFFFFFULL;
+        return;
+    }
+    
+    size_t start = 0;
+    bool negative = false;
+    
+    if (sv[0] == '-') {
+        negative = true;
+        start = 1;
+    } else if (sv[0] == '+') {
+        start = 1;
+    }
+    
+    while (start < sv.size() && sv[start] == '0') {
+        ++start;
+    }
+    
+    if (start >= sv.size()) {
+        return;
+    }
+    
+    for (size_t i = start; i < sv.size(); ++i) {
+        if (sv[i] < '0' || sv[i] > '9') break;
+        
+        *this = (*this << 3) + (*this << 1);
+        *this += BigInt128(static_cast<int64_t>(sv[i] - '0'));
+    }
+    
+    if (negative) {
+        *this = -*this;
+    }
 }
 
 BigInt128::operator int64_t() const {
-    if ((hi_ == 0 && (lo_ >> 63) == 0) || 
+    if ((hi_ == 0 && (lo_ >> 63) == 0) ||
         (hi_ == -1 && (lo_ >> 63) == 1)) {
         return static_cast<int64_t>(lo_);
     }
@@ -121,6 +153,11 @@ BigInt128::operator double() const {
 }
 std::string BigInt128::to_string() const {
     if (is_zero()) return "0";
+
+    if (hi_ == 0x8000000000000000LL && lo_ == 0) {
+        return "-170141183460469231731687303715884105728";
+    }
+    
     BigInt128 tmp = *this;
     bool neg = (hi_ < 0);
     if (neg) tmp = -tmp;
