@@ -1,7 +1,7 @@
-#include "int128.hpp"
+#include "../include/int128.hpp"
 #include <algorithm>
 
-Int128 Int128::from_parts(uint64_t lo, int64_t hi) {
+Int128 Int128::from_parts(uint64_t lo, uint64_t hi) {
     Int128 x;
     x.lo = lo;
     x.hi = hi;
@@ -12,7 +12,7 @@ Int128::Int128() : lo(0), hi(0) {}
 
 Int128::Int128(int64_t v) {
     lo = static_cast<uint64_t>(v);
-    hi = (v < 0) ? -1 : 0;
+    hi = (v < 0) ? ~0ULL : 0ULL;
 }
 
 Int128::Int128(std::string_view s) : lo(0), hi(0) {
@@ -31,13 +31,8 @@ Int128::Int128(std::string_view s) : lo(0), hi(0) {
     if (neg) *this = -*this;
 }
 
-bool Int128::operator==(const Int128& o) const {
-    return lo == o.lo && hi == o.hi;
-}
-
-bool Int128::operator!=(const Int128& o) const {
-    return !(*this == o);
-}
+bool Int128::operator==(const Int128& o) const { return lo == o.lo && hi == o.hi; }
+bool Int128::operator!=(const Int128& o) const { return !(*this == o); }
 
 bool Int128::operator<(const Int128& o) const {
     if (hi != o.hi) return hi < o.hi;
@@ -58,20 +53,14 @@ Int128::operator double() const {
 
 Int128 Int128::operator-() const {
     uint64_t nlo = ~lo + 1;
-    int64_t nhi = ~hi + (nlo == 0);
+    uint64_t nhi = ~hi + (nlo == 0);
     return from_parts(nlo, nhi);
-}
-
-Int128 Int128::abs(const Int128& x) {
-    return (x < Int128(0)) ? -x : x;
 }
 
 Int128 Int128::operator+(const Int128& o) const {
     uint64_t nlo = lo + o.lo;
-    int64_t carry = (nlo < lo);
-
-    int64_t nhi = hi + o.hi + carry;
-
+    uint64_t carry = (nlo < lo);
+    uint64_t nhi = hi + o.hi + carry;
     return from_parts(nlo, nhi);
 }
 
@@ -90,10 +79,10 @@ Int128& Int128::operator-=(const Int128& o) {
 }
 
 Int128 Int128::operator*(const Int128& o) const {
-    bool neg = (hi < 0) ^ (o.hi < 0);
+    bool neg = negative() ^ o.negative();
 
-    Int128 a = (hi < 0) ? -(*this) : *this;
-    Int128 b = (o.hi < 0) ? -o : o;
+    Int128 a = negative() ? -(*this) : *this;
+    Int128 b = o.negative() ? -o : o;
 
     Int128 res(0);
 
@@ -124,10 +113,10 @@ Int128& Int128::operator*=(const Int128& o) {
 }
 
 Int128 Int128::operator/(const Int128& o) const {
-    bool neg = (hi < 0) ^ (o.hi < 0);
+    bool neg = negative() ^ o.negative();
 
-    Int128 dividend = (hi < 0) ? -(*this) : *this;
-    Int128 divisor  = (o.hi < 0) ? -o : o;
+    Int128 dividend = negative() ? -(*this) : *this;
+    Int128 divisor  = o.negative() ? -o : o;
 
     Int128 q(0);
     Int128 cur(0);
@@ -147,7 +136,7 @@ Int128 Int128::operator/(const Int128& o) const {
             cur = cur - divisor;
 
             if (i < 64) q.lo |= (1ULL << i);
-            else q.hi |= (1LL << (i - 64));
+            else q.hi |= (1ULL << (i - 64));
         }
     }
 
@@ -159,11 +148,38 @@ Int128& Int128::operator/=(const Int128& o) {
     return *this;
 }
 
+Int128 Int128::div10() const {
+    Int128 divisor(10);
+    Int128 q(0);
+    Int128 cur(0);
+
+    for (int i = 127; i >= 0; i--) {
+        uint64_t carry = (cur.lo >> 63) & 1;
+        cur.lo <<= 1;
+        cur.hi = (cur.hi << 1) | carry;
+
+        bool bit = (i < 64)
+            ? (lo >> i) & 1
+            : (hi >> (i - 64)) & 1;
+
+        cur.lo |= bit;
+
+        if (!(cur < divisor)) {
+            cur = cur - divisor;
+
+            if (i < 64) q.lo |= (1ULL << i);
+            else q.hi |= (1ULL << (i - 64));
+        }
+    }
+
+    return q;
+}
+
 std::string Int128::str() const {
     if (*this == Int128(0)) return "0";
 
     Int128 x = *this;
-    bool neg = x.hi < 0;
+    bool neg = x.negative();
 
     if (neg) x = -x;
 
@@ -171,9 +187,6 @@ std::string Int128::str() const {
 
     while (!(x == Int128(0))) {
         uint64_t rem = 0;
-        uint64_t new_hi = 0;
-        uint64_t new_lo = 0;
-
         uint64_t cur_hi = x.hi;
         uint64_t cur_lo = x.lo;
 
@@ -186,7 +199,7 @@ std::string Int128::str() const {
         }
 
         s.push_back(char('0' + rem));
-        x = x / Int128(10);
+        x = x.div10();
     }
 
     if (neg) s.push_back('-');

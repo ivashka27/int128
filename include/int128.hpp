@@ -8,16 +8,17 @@
 class Int128 {
 private:
     uint64_t lo;
-    int64_t hi;
+    uint64_t hi;
 
-    static Int128 from_parts(uint64_t lo, int64_t hi);
-
-    static Int128 abs(const Int128& x);
+    static Int128 from_parts(uint64_t lo, uint64_t hi);
+    bool negative() const { return (hi >> 63) & 1; }
 
 public:
     Int128();
     Int128(int64_t v);
     Int128(std::string_view s);
+
+    Int128 div10() const;
 
     explicit operator int64_t() const;
     explicit operator double() const;
