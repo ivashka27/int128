@@ -1,5 +1,6 @@
 #include "expression.hpp"
 
+#include <ostream>
 #include <utility>
 
 Const::Const(Int128 value) : value_(value) {

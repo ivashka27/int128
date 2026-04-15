@@ -39,10 +39,16 @@ private:
     uint64_t high_;
     bool negative_;
 
-    static Int128 FromUnsignedMagnitude(unsigned __int128 magnitude, bool negative);
-    unsigned __int128 Magnitude() const;
+    // Вспомогательные методы для работы с абсолютным значением
+    int CompareMagnitude(const Int128& other) const;       // сравнение |this| и |other|
+    void AddMagnitude(const Int128& other);                // |this| += |other|
+    void SubtractMagnitude(const Int128& other);           // |this| -= |other| (предполагает |this| >= |other|)
+    void MultiplyMagnitude(const Int128& other, uint64_t& res_high, uint64_t& res_low) const;
+    void DivideMagnitude(const Int128& divisor, Int128& quotient, Int128& remainder) const;
+
+    void NormalizeZero();                                  // убирает -0
     bool IsZero() const;
-    void NormalizeZero();
+    void ClampToRange();                                   // ограничивает значением по модулю
 };
 
 using int128 = Int128;
