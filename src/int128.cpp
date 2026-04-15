@@ -61,23 +61,43 @@ Int128& Int128::operator*=(const Int128& other) {
 }
 
 std::pair<Int128, Int128> Int128::divmod(Int128 lhs, Int128 rhs) {
-    bool res_neg = (lhs.high_ < 0) ^ (rhs.high_ < 0);
-    if (lhs.high_ < 0) lhs = -lhs;
-    if (rhs.high_ < 0) rhs = -rhs;
+    bool lhs_neg = lhs.high_ < 0;
+    bool rhs_neg = rhs.high_ < 0;
+    bool res_neg = lhs_neg ^ rhs_neg;
+
+    auto make_positive = [](Int128 n) -> Int128 {
+        if (n.high_ >= 0) return n;
+        uint64_t low = ~n.low_ + 1;
+        int64_t high = ~n.high_ + (n.low_ == 0 ? 1 : 0);
+        return Int128(low, high);
+    };
+
+    Int128 u_lhs = make_positive(lhs);
+    Int128 u_rhs = make_positive(rhs);
 
     Int128 quotient(0), remainder(0);
+
     for (int i = 127; i >= 0; --i) {
-        remainder = (remainder + remainder);
-        if ((i < 64 && (lhs.low_ & (1ULL << i))) || (i >= 64 && (lhs.high_ & (1ULL << (i - 64))))) {
-            remainder.low_ |= 1;
-        }
-        if (remainder >= rhs) {
-            remainder -= rhs;
+        uint64_t carry = (remainder.low_ >> 63);
+        remainder.low_ <<= 1;
+        remainder.high_ = (remainder.high_ << 1) | carry;
+
+        bool bit = false;
+        if (i < 64) bit = (u_lhs.low_ >> i) & 1;
+        else bit = (u_lhs.high_ >> (i - 64)) & 1;
+        
+        if (bit) remainder.low_ |= 1;
+
+        if (remainder >= u_rhs) {
+            remainder -= u_rhs;
             if (i < 64) quotient.low_ |= (1ULL << i);
             else quotient.high_ |= (1ULL << (i - 64));
         }
     }
+
     if (res_neg) quotient = -quotient;
+    if (lhs_neg) remainder = -remainder; 
+
     return {quotient, remainder};
 }
 
@@ -87,16 +107,27 @@ Int128& Int128::operator/=(const Int128& other) {
 }
 
 std::string Int128::str() const {
-    if (*this == 0) return "0";
+    if (low_ == 0 && high_ == 0) return "0";
+    
+    if (low_ == 0 && high_ == (int64_t(1) << 63)) {
+        return "-170141183460469231731687303715884105728";
+    }
+
     Int128 temp = *this;
     bool neg = false;
-    if (temp.high_ < 0) { neg = true; temp = -temp; }
+    if (temp.high_ < 0) {
+        neg = true;
+        temp = -temp;
+    }
+
     std::string s;
-    while (temp > 0) {
-        auto [q, r] = divmod(temp, 10);
+    Int128 ten(10);
+    while (!(temp.low_ == 0 && temp.high_ == 0)) {
+        auto [q, r] = divmod(temp, ten);
         s += std::to_string(static_cast<int64_t>(r.low_));
         temp = q;
     }
+
     if (neg) s += '-';
     std::reverse(s.begin(), s.end());
     return s;
