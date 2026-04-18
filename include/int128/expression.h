@@ -2,225 +2,208 @@
 
 #include "int128.h"
 
+#include <map>
 #include <memory>
 #include <ostream>
 #include <string>
-#include <unordered_map>
 #include <utility>
 
-class Expression {
-public:
-    using Context = std::unordered_map<std::string, Int128>;
+using Arguments = std::map<std::string, Int128>;
 
+struct Expression {
+    virtual Int128 eval(Arguments const& values = {}) const = 0;
+    virtual Expression* clone() const = 0;
+    virtual std::string str() const = 0;
     virtual ~Expression() = default;
 
-    virtual Int128 eval(const Context& vars) const = 0;
-    virtual Expression* clone() const = 0;
-    virtual void print(std::ostream& os) const = 0;
+    friend std::ostream& operator<<(std::ostream& out, const Expression& expression);
 };
 
-inline std::ostream& operator<<(std::ostream& os, const Expression& expr) {
-    expr.print(os);
-    return os;
+inline std::ostream& operator<<(std::ostream& out, const Expression& expression) {
+    out << expression.str();
+    return out;
 }
 
-class Const final : public Expression {
-public:
-    explicit Const(const Int128& value) : value_(value) {}
-    explicit Const(int64_t value) : value_(value) {}
-    explicit Const(std::string_view value) : value_(Int128(value)) {}
+struct Const : Expression {
+    const Int128 cnst;
 
-    Int128 eval(const Context&) const override {
-        return value_;
+    explicit Const(Int128 value)
+        : cnst(value) {
+    }
+
+    Int128 eval(Arguments const& = {}) const override {
+        return cnst;
     }
 
     Expression* clone() const override {
-        return new Const(*this);
+        return new Const(cnst);
     }
 
-    void print(std::ostream& os) const override {
-        os << value_;
+    std::string str() const override {
+        return cnst.str();
     }
-
-private:
-    Int128 value_;
 };
 
-class Variable final : public Expression {
-public:
-    explicit Variable(std::string name) : name_(std::move(name)) {}
+struct Variable : Expression {
+    const std::string name;
 
-    Int128 eval(const Context& vars) const override {
-        return vars.at(name_);
+    explicit Variable(std::string value)
+        : name(std::move(value)) {
+    }
+
+    Int128 eval(Arguments const& values = {}) const override {
+        return values.at(name);
     }
 
     Expression* clone() const override {
-        return new Variable(*this);
+        return new Variable(name);
     }
 
-    void print(std::ostream& os) const override {
-        os << name_;
+    std::string str() const override {
+        return name;
     }
-
-private:
-    std::string name_;
 };
 
-class UnaryExpression : public Expression {
-public:
-    explicit UnaryExpression(const Expression& expr)
-        : expr_(expr.clone()) {}
+struct BinaryOperation : Expression {
+    const std::shared_ptr<Expression> a;
+    const std::shared_ptr<Expression> b;
+    const char operation;
 
-    UnaryExpression(const UnaryExpression& other)
-        : expr_(other.expr_->clone()) {}
-
-    UnaryExpression& operator=(const UnaryExpression& other) {
-        if (this != &other) {
-            expr_.reset(other.expr_->clone());
-        }
-        return *this;
+    BinaryOperation(const Expression& x, const Expression& y, char op)
+        : a(x.clone())
+        , b(y.clone())
+        , operation(op) {
     }
 
-protected:
-    const Expression& expr() const {
-        return *expr_;
+    BinaryOperation(const std::shared_ptr<Expression>& x,
+                    const std::shared_ptr<Expression>& y,
+                    char op)
+        : a(x)
+        , b(y)
+        , operation(op) {
     }
 
-private:
-    std::unique_ptr<Expression> expr_;
+    std::string str() const override {
+        return "(" + a->str() + " " + std::string(1, operation) + " " + b->str() + ")";
+    }
 };
 
-class BinaryExpression : public Expression {
-public:
-    BinaryExpression(const Expression& lhs, const Expression& rhs)
-        : lhs_(lhs.clone()), rhs_(rhs.clone()) {}
+struct Negate : Expression {
+    const std::shared_ptr<Expression> a;
 
-    BinaryExpression(const BinaryExpression& other)
-        : lhs_(other.lhs_->clone()), rhs_(other.rhs_->clone()) {}
-
-    BinaryExpression& operator=(const BinaryExpression& other) {
-        if (this != &other) {
-            lhs_.reset(other.lhs_->clone());
-            rhs_.reset(other.rhs_->clone());
-        }
-        return *this;
+    explicit Negate(const Expression& x)
+        : a(x.clone()) {
     }
 
-protected:
-    const Expression& lhs() const {
-        return *lhs_;
+    explicit Negate(const std::shared_ptr<Expression>& expr)
+        : a(expr) {
     }
 
-    const Expression& rhs() const {
-        return *rhs_;
-    }
-
-private:
-    std::unique_ptr<Expression> lhs_;
-    std::unique_ptr<Expression> rhs_;
-};
-
-class Negate final : public UnaryExpression {
-public:
-    explicit Negate(const Expression& expr) : UnaryExpression(expr) {}
-
-    Int128 eval(const Context& vars) const override {
-        return -expr().eval(vars);
+    Int128 eval(Arguments const& values = {}) const override {
+        return -a->eval(values);
     }
 
     Expression* clone() const override {
-        return new Negate(*this);
+        return new Negate(a);
     }
 
-    void print(std::ostream& os) const override {
-        os << "(-" << expr() << ")";
+    std::string str() const override {
+        return "(-" + a->str() + ")";
     }
 };
 
-class Add final : public BinaryExpression {
-public:
-    Add(const Expression& lhs, const Expression& rhs) : BinaryExpression(lhs, rhs) {}
+struct Add : BinaryOperation {
+    Add(const Expression& x, const Expression& y)
+        : BinaryOperation(x, y, '+') {
+    }
 
-    Int128 eval(const Context& vars) const override {
-        return lhs().eval(vars) + rhs().eval(vars);
+    Add(const std::shared_ptr<Expression>& x,
+        const std::shared_ptr<Expression>& y)
+        : BinaryOperation(x, y, '+') {
+    }
+
+    Int128 eval(Arguments const& values = {}) const override {
+        return a->eval(values) + b->eval(values);
     }
 
     Expression* clone() const override {
-        return new Add(*this);
-    }
-
-    void print(std::ostream& os) const override {
-        os << "(" << lhs() << " + " << rhs() << ")";
+        return new Add(a, b);
     }
 };
 
-class Subtract final : public BinaryExpression {
-public:
-    Subtract(const Expression& lhs, const Expression& rhs) : BinaryExpression(lhs, rhs) {}
+struct Subtract : BinaryOperation {
+    Subtract(const Expression& x, const Expression& y)
+        : BinaryOperation(x, y, '-') {
+    }
 
-    Int128 eval(const Context& vars) const override {
-        return lhs().eval(vars) - rhs().eval(vars);
+    Subtract(const std::shared_ptr<Expression>& x,
+             const std::shared_ptr<Expression>& y)
+        : BinaryOperation(x, y, '-') {
+    }
+
+    Int128 eval(Arguments const& values = {}) const override {
+        return a->eval(values) - b->eval(values);
     }
 
     Expression* clone() const override {
-        return new Subtract(*this);
-    }
-
-    void print(std::ostream& os) const override {
-        os << "(" << lhs() << " - " << rhs() << ")";
+        return new Subtract(a, b);
     }
 };
 
-class Multiply final : public BinaryExpression {
-public:
-    Multiply(const Expression& lhs, const Expression& rhs) : BinaryExpression(lhs, rhs) {}
+struct Multiply : BinaryOperation {
+    Multiply(const Expression& x, const Expression& y)
+        : BinaryOperation(x, y, '*') {
+    }
 
-    Int128 eval(const Context& vars) const override {
-        return lhs().eval(vars) * rhs().eval(vars);
+    Multiply(const std::shared_ptr<Expression>& x,
+             const std::shared_ptr<Expression>& y)
+        : BinaryOperation(x, y, '*') {
+    }
+
+    Int128 eval(Arguments const& values = {}) const override {
+        return a->eval(values) * b->eval(values);
     }
 
     Expression* clone() const override {
-        return new Multiply(*this);
-    }
-
-    void print(std::ostream& os) const override {
-        os << "(" << lhs() << " * " << rhs() << ")";
+        return new Multiply(a, b);
     }
 };
 
-class Divide final : public BinaryExpression {
-public:
-    Divide(const Expression& lhs, const Expression& rhs) : BinaryExpression(lhs, rhs) {}
+struct Divide : BinaryOperation {
+    Divide(const Expression& x, const Expression& y)
+        : BinaryOperation(x, y, '/') {
+    }
 
-    Int128 eval(const Context& vars) const override {
-        return lhs().eval(vars) / rhs().eval(vars);
+    Divide(const std::shared_ptr<Expression>& x,
+           const std::shared_ptr<Expression>& y)
+        : BinaryOperation(x, y, '/') {
+    }
+
+    Int128 eval(Arguments const& values = {}) const override {
+        return a->eval(values) / b->eval(values);
     }
 
     Expression* clone() const override {
-        return new Divide(*this);
-    }
-
-    void print(std::ostream& os) const override {
-        os << "(" << lhs() << " / " << rhs() << ")";
+        return new Divide(a, b);
     }
 };
 
-inline Negate operator-(const Expression& expr) {
-    return Negate(expr);
+inline Add operator+(const Expression& a, const Expression& b) {
+    return Add(a, b);
 }
 
-inline Add operator+(const Expression& lhs, const Expression& rhs) {
-    return Add(lhs, rhs);
+inline Subtract operator-(const Expression& a, const Expression& b) {
+    return Subtract(a, b);
 }
 
-inline Subtract operator-(const Expression& lhs, const Expression& rhs) {
-    return Subtract(lhs, rhs);
+inline Multiply operator*(const Expression& a, const Expression& b) {
+    return Multiply(a, b);
 }
 
-inline Multiply operator*(const Expression& lhs, const Expression& rhs) {
-    return Multiply(lhs, rhs);
+inline Divide operator/(const Expression& a, const Expression& b) {
+    return Divide(a, b);
 }
 
-inline Divide operator/(const Expression& lhs, const Expression& rhs) {
-    return Divide(lhs, rhs);
+inline Negate operator-(const Expression& a) {
+    return Negate(a);
 }
