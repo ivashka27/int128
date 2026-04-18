@@ -4,8 +4,11 @@
 #include <stdexcept>
 #include <cmath>
 #include <sstream>
+#include <bitset>   // для bit_string
 
 namespace {
+
+    // Вспомогательные функции, написанные ещё в предыдущем решении
 
     uint64_t add_with_carry(uint64_t a, uint64_t b, uint64_t& carry) {
         uint64_t result = a + b;
@@ -146,7 +149,7 @@ std::string Int128::str() const {
     return result;
 }
 
-// Вспомогательные методы
+// Вспомогательные
 bool Int128::isZero() const {
     return low == 0 && high == 0;
 }
@@ -270,18 +273,7 @@ Int128 operator/(Int128 lhs, const Int128& rhs) {
     return lhs /= rhs;
 }
 
-// Сдвиги
-Int128 operator<<(const Int128& lhs, int bits) {
-    auto [h, l] = shiftLeft(lhs.high, lhs.low, bits);
-    return Int128(h, l);
-}
-
-Int128 operator>>(const Int128& lhs, int bits) {
-    auto [h, l] = shiftRight(lhs.high, lhs.low, bits);
-    return Int128(h, l);
-}
-
-// Сравнение
+// Сравнения
 bool Int128::operator==(const Int128& rhs) const {
     return low == rhs.low && high == rhs.high;
 }
@@ -290,24 +282,125 @@ bool Int128::operator!=(const Int128& rhs) const {
     return !(*this == rhs);
 }
 
-bool operator<(const Int128& lhs, const Int128& rhs) {
-    if (lhs.high != rhs.high) return lhs.high < rhs.high;
-    return lhs.low < rhs.low;
+bool Int128::operator<(const Int128& rhs) const {
+    if (high != rhs.high) return high < rhs.high;
+    return low < rhs.low;
 }
 
-bool operator>(const Int128& lhs, const Int128& rhs) {
-    return rhs < lhs;
+bool Int128::operator>(const Int128& rhs) const {
+    return rhs < *this;
 }
 
-bool operator<=(const Int128& lhs, const Int128& rhs) {
-    return !(lhs > rhs);
+bool Int128::operator<=(const Int128& rhs) const {
+    return !(rhs < *this);
 }
 
-bool operator>=(const Int128& lhs, const Int128& rhs) {
-    return !(lhs < rhs);
+bool Int128::operator>=(const Int128& rhs) const {
+    return !(*this < rhs);
 }
 
 // Вывод в поток
 std::ostream& operator<<(std::ostream& os, const Int128& val) {
     return os << val.str();
+}
+
+// Методы, добавленные из образца
+
+// Константы
+const Int128 Int128::ZERO = Int128(0);
+const Int128 Int128::ONE  = Int128(1);
+
+// Побитовое NOT
+Int128 Int128::operator~() const {
+    return Int128(~high, ~low);
+}
+
+// Сдвиги
+Int128 Int128::operator<<(int shift) const {
+    if (shift == 0) return *this;
+    Int128 result;
+    if (shift >= 64) {
+        result.high = static_cast<int64_t>(low) << (shift - 64);
+        result.low = 0;
+    } else {
+        result.high = (high << shift) | static_cast<int64_t>(low >> (64 - shift));
+        result.low = low << shift;
+    }
+    return result;
+}
+
+Int128& Int128::operator<<=(int shift) {
+    *this = *this << shift;
+    return *this;
+}
+
+Int128 Int128::operator>>(int shift) const {
+    if (shift == 0) return *this;
+    Int128 result;
+    if (shift >= 64) {
+        result.low = static_cast<uint64_t>(high) >> (shift - 64);
+        result.high = (high < 0) ? -1 : 0;
+    } else {
+        result.low = (low >> shift) | (static_cast<uint64_t>(high) << (64 - shift));
+        result.high = high >> shift;
+    }
+    return result;
+}
+
+Int128& Int128::operator>>=(int shift) {
+    *this = *this >> shift;
+    return *this;
+}
+
+// Остаток от деления
+Int128 Int128::operator%(const Int128& rhs) const {
+    return *this - (*this / rhs) * rhs;
+}
+
+Int128& Int128::operator%=(const Int128& rhs) {
+    *this = *this % rhs;
+    return *this;
+}
+
+// Побитовое И
+Int128 Int128::operator&(const Int128& rhs) const {
+    return Int128(high & rhs.high, low & rhs.low);
+}
+
+Int128& Int128::operator&=(const Int128& rhs) {
+    *this = *this & rhs;
+    return *this;
+}
+
+// Побитовое ИЛИ
+Int128 Int128::operator|(const Int128& rhs) const {
+    return Int128(high | rhs.high, low | rhs.low);
+}
+
+Int128& Int128::operator|=(const Int128& rhs) {
+    *this = *this | rhs;
+    return *this;
+}
+
+// Строка из бит
+std::string Int128::bit_string(bool separator) const {
+    std::bitset<64> high_bits(high);
+    std::bitset<64> low_bits(low);
+    std::string result = high_bits.to_string();
+    if (separator) {
+        result += '|';
+    }
+    result += low_bits.to_string();
+    return result;
+}
+
+// Вспомогательные беззнаковые сравнения
+bool Int128::bit_lt(const Int128& rhs) const {
+    if (high != rhs.high)
+        return static_cast<uint64_t>(high) < static_cast<uint64_t>(rhs.high);
+    return low < rhs.low;
+}
+
+bool Int128::bit_le(const Int128& rhs) const {
+    return bit_lt(rhs) || *this == rhs;
 }
