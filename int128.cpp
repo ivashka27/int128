@@ -1,307 +1,454 @@
-#include "int128/Int128.hpp"
+#include "int128.hpp"
 
 #include <algorithm>
-#include <bitset>
 #include <cmath>
-#include <iostream>
+#include <utility>
 
-// Конструирование без аргументов
-Int128::Int128() : high(0), low(0) {}
+namespace {
+struct UInt128 {
+    uint64_t high = 0;
+    uint64_t low = 0;
+};
 
-// Конструирование от int64_t
-Int128::Int128(int64_t num) : high(0) {
-    low  = static_cast<uint64_t>(num);
-    high = static_cast<int64_t>(num < 0 ? ~0 : 0);
+bool is_zero(UInt128 value) {
+    return value.high == 0 && value.low == 0;
 }
 
-// Конструирование от int64_t(high) и uint64_t(low)
-Int128::Int128(int64_t _high, uint64_t _low) : high(_high), low(_low) {}
+bool less_than(UInt128 a, UInt128 b) {
+    if (a.high != b.high) {
+        return a.high < b.high;
+    }
 
-// Конструирование от std::string_view
-Int128::Int128(std::string_view str) : high(0), low(0) {
-    bool is_negative = false;
-    size_t start     = 0;
-    if (str[0] == '-') {
-        is_negative = true;
-        start       = 1;
+    return a.low < b.low;
+}
+
+bool greater_or_equal(UInt128 a, UInt128 b) {
+    return !less_than(a, b);
+}
+
+UInt128 add(UInt128 a, UInt128 b) {
+    UInt128 result;
+
+    result.low = a.low + b.low;
+    result.high = a.high + b.high + (result.low < a.low ? 1 : 0);
+
+    return result;
+}
+
+UInt128 subtract(UInt128 a, UInt128 b) {
+    UInt128 result;
+
+    result.low = a.low - b.low;
+    result.high = a.high - b.high - (a.low < b.low ? 1 : 0);
+
+    return result;
+}
+
+UInt128 shift_left_one(UInt128 value) {
+    UInt128 result;
+
+    result.high = (value.high << 1) | (value.low >> 63);
+    result.low = value.low << 1;
+
+    return result;
+}
+
+bool get_bit(UInt128 value, int bit) {
+    if (bit < 64) {
+        return ((value.low >> bit) & 1ULL) != 0;
     }
-    for (size_t i = start; i < str.size(); ++i) {
+
+    return ((value.high >> (bit - 64)) & 1ULL) != 0;
+}
+
+void set_bit(UInt128& value, int bit) {
+    if (bit < 64) {
+        value.low |= (1ULL << bit);
+    } else {
+        value.high |= (1ULL << (bit - 64));
+    }
+}
+
+UInt128 negate_bits(UInt128 value) {
+    value.high = ~value.high;
+    value.low = ~value.low;
+
+    value.low += 1;
+
+    if (value.low == 0) {
+        value.high += 1;
+    }
+
+    return value;
+}
+
+UInt128 divide_unsigned(UInt128 dividend, UInt128 divisor, UInt128* remainder = nullptr) {
+    UInt128 quotient;
+    UInt128 current;
+
+    for (int bit = 127; bit >= 0; --bit) {
+        current = shift_left_one(current);
+
+        if (get_bit(dividend, bit)) {
+            current.low |= 1ULL;
+        }
+
+        if (greater_or_equal(current, divisor)) {
+            current = subtract(current, divisor);
+            set_bit(quotient, bit);
+        }
+    }
+
+    if (remainder != nullptr) {
+        *remainder = current;
+    }
+
+    return quotient;
+}
+
+UInt128 divide_by_10(UInt128 value, uint32_t& remainder) {
+    UInt128 rem;
+    UInt128 quotient;
+    UInt128 ten{0, 10};
+
+    for (int bit = 127; bit >= 0; --bit) {
+        rem = shift_left_one(rem);
+
+        if (get_bit(value, bit)) {
+            rem.low |= 1ULL;
+        }
+
+        if (greater_or_equal(rem, ten)) {
+            rem = subtract(rem, ten);
+            set_bit(quotient, bit);
+        }
+    }
+
+    remainder = static_cast<uint32_t>(rem.low);
+    return quotient;
+}
+}
+
+Int128::Int128() : high(0), low(0) {
+}
+
+Int128::Int128(int64_t value)
+    : high(value < 0 ? -1 : 0),
+      low(static_cast<uint64_t>(value)) {
+}
+
+Int128::Int128(int64_t high_part, uint64_t low_part)
+    : high(high_part),
+      low(low_part) {
+}
+
+Int128::Int128(std::string_view value) : high(0), low(0) {
+    bool negative = false;
+    size_t position = 0;
+
+    if (!value.empty() && value[0] == '-') {
+        negative = true;
+        position = 1;
+    } else if (!value.empty() && value[0] == '+') {
+        position = 1;
+    }
+
+    for (; position < value.size(); ++position) {
+        char c = value[position];
+
+        if (c < '0' || c > '9') {
+            continue;
+        }
+
         *this *= Int128(10);
-        *this += Int128(str[i] - '0');
+        *this += Int128(static_cast<int64_t>(c - '0'));
     }
-    if (is_negative) {
+
+    if (negative) {
         *this = -*this;
     }
 }
 
-// Явное приведение к int64_t
 Int128::operator int64_t() const {
-    uint64_t sign_bit =
-        (high >> 63) << 63;  // Bit 1 in 64th place if `high` is negative (has bit in 64th place), else 0
-    uint64_t low_bits = low & ~(uint64_t(1) << 63);  // `low` without first bit
-    return static_cast<int64_t>(sign_bit | low_bits);
+    return static_cast<int64_t>(low);
 }
 
-// Явное приведение к double
 Int128::operator double() const {
-    return std::ldexp(double(high), 64) + double(low);
+    UInt128 magnitude;
+    bool negative = high < 0;
+
+    if (negative) {
+        magnitude = negate_bits({static_cast<uint64_t>(high), low});
+    } else {
+        magnitude = {static_cast<uint64_t>(high), low};
+    }
+
+    double result = std::ldexp(static_cast<double>(magnitude.high), 64);
+    result += static_cast<double>(magnitude.low);
+
+    return negative ? -result : result;
 }
 
-// Перевод в строку: std::string str()
 std::string Int128::str() const {
+    UInt128 value;
+    bool negative = high < 0;
+
+    if (negative) {
+        value = negate_bits({static_cast<uint64_t>(high), low});
+    } else {
+        value = {static_cast<uint64_t>(high), low};
+    }
+
+    if (is_zero(value)) {
+        return "0";
+    }
+
     std::string result;
-    Int128 tmp = (*this).abs();
-    while (tmp != ZERO) {
-        Int128 digit = tmp % Int128(10);
-        result += (char)('0' + digit.low);
-        tmp /= Int128(10);
+
+    while (!is_zero(value)) {
+        uint32_t digit = 0;
+        value = divide_by_10(value, digit);
+        result.push_back(static_cast<char>('0' + digit));
     }
-    if (*this < ZERO) {
-        result += '-';
+
+    if (negative) {
+        result.push_back('-');
     }
+
     std::reverse(result.begin(), result.end());
     return result;
 }
 
-// Сложение: +, +=
-Int128 Int128::operator+(const Int128 &_rhs) const {
-    Int128 lhs = *this;
-    Int128 rhs = _rhs;
-    Int128 result;
-    int64_t carry = 0;
-    for (int i = 0; i < 128; ++i) {
-        int64_t lhs_bit = static_cast<int64_t>((lhs >> i) & ONE);
-        int64_t rhs_bit = static_cast<int64_t>((rhs >> i) & ONE);
-        int64_t sum     = lhs_bit + rhs_bit + carry;
-
-        carry = sum >> 1;
-        result |= Int128(sum & 1) << i;
-    }
-    return result;
-}
-Int128 &Int128::operator+=(const Int128 &rhs) {
-    *this = *this + rhs;
+Int128 Int128::operator+() const {
     return *this;
 }
 
-// Вычитание: -, -=
-Int128 Int128::operator-(const Int128 &rhs) const {
-    return *this + -rhs;
-}
-Int128 &Int128::operator-=(const Int128 &rhs) {
-    *this = *this - rhs;
-    return *this;
-}
-
-// Умножение: *, *=
-Int128 Int128::operator*(const Int128 &_rhs) const {
-    Int128 result;
-    Int128 lhs = *this;
-    Int128 rhs = _rhs;
-    while (rhs != ZERO) {
-        if (rhs.low & 1) {
-            result += lhs;
-        }
-        lhs += lhs;
-        rhs >>= 1;
-    }
-    return result;
-}
-Int128 &Int128::operator*=(const Int128 &rhs) {
-    *this = *this * rhs;
-    return *this;
-}
-
-// Деление: /, /=
-Int128 Int128::operator/(const Int128 &_rhs) const {  // a / b = c
-    // Перевести в unsigned и запомнить знак
-    bool is_negative = false;
-    Int128 lhs       = *this;  // a
-    if (lhs < ZERO) {
-        is_negative = !is_negative;
-        lhs         = -lhs;
-    }
-    Int128 rhs = _rhs;  // b
-    if (rhs < ZERO) {
-        is_negative = !is_negative;
-        rhs         = -rhs;
-    }
-
-    // Деление
-    Int128 result;  // c
-    while (rhs <= lhs) {
-        Int128 tmp  = rhs;
-        Int128 tmp2 = ONE;
-        while (tmp.bit_le(lhs)) {
-            tmp <<= 1;
-            tmp2 <<= 1;
-        }
-        tmp >>= 1;
-        tmp2 >>= 1;
-
-        lhs -= tmp;
-        result += tmp2;
-    }
-
-    if (is_negative) {
-        result = -result;
-    }
-    return result;
-}
-Int128 &Int128::operator/=(const Int128 &rhs) {
-    *this = *this / rhs;
-    return *this;
-}
-
-// Унарный минус: -
 Int128 Int128::operator-() const {
-    Int128 result = *this;
-    result.high   = ~result.high;
-    result.low    = ~result.low;
-    if (result.low == UINT64_MAX) {
-        ++result.high;
-        result.low = 0;
-    } else {
-        ++result.low;
+    UInt128 result = negate_bits({static_cast<uint64_t>(high), low});
+    return Int128(static_cast<int64_t>(result.high), result.low);
+}
+
+Int128 Int128::operator+(const Int128& other) const {
+    UInt128 result = add(
+        {static_cast<uint64_t>(high), low},
+        {static_cast<uint64_t>(other.high), other.low}
+    );
+
+    return Int128(static_cast<int64_t>(result.high), result.low);
+}
+
+Int128 Int128::operator-(const Int128& other) const {
+    return *this + (-other);
+}
+
+Int128 Int128::operator*(const Int128& other) const {
+    UInt128 left{static_cast<uint64_t>(high), low};
+    UInt128 right{static_cast<uint64_t>(other.high), other.low};
+    UInt128 result;
+
+    for (int bit = 0; bit < 128; ++bit) {
+        if (get_bit(right, bit)) {
+            result = add(result, left);
+        }
+
+        left = shift_left_one(left);
     }
-    return result;
+
+    return Int128(static_cast<int64_t>(result.high), result.low);
 }
 
-// Сравнение на равенство: ==, !=
-bool Int128::operator==(const Int128 &rhs) const {
-    return high == rhs.high && low == rhs.low;
-}
-bool Int128::operator!=(const Int128 &rhs) const {
-    return !(*this == rhs);
-}
+Int128 Int128::operator/(const Int128& other) const {
+    bool negative = (high < 0) != (other.high < 0);
 
-// Вывод в поток: <<
-std::ostream &operator<<(std::ostream &out, const Int128 &num) {
-    return out << num.str();
-}
+    UInt128 dividend = high < 0
+        ? negate_bits({static_cast<uint64_t>(high), low})
+        : UInt128{static_cast<uint64_t>(high), low};
 
-// ====================================================== Custom =======================================================
+    UInt128 divisor = other.high < 0
+        ? negate_bits({static_cast<uint64_t>(other.high), other.low})
+        : UInt128{static_cast<uint64_t>(other.high), other.low};
 
-// Строка из бит (с разделителем)
-std::string Int128::bit_string(bool separator) const {
-    std::bitset<64> high_bits(high);
-    std::bitset<64> low_bits(low);
-    std::string result = high_bits.to_string();
-    if (separator) {
-        result += '|';
+    UInt128 quotient = divide_unsigned(dividend, divisor);
+
+    if (negative) {
+        quotient = negate_bits(quotient);
     }
-    result += low_bits.to_string();
-    return result;
+
+    return Int128(static_cast<int64_t>(quotient.high), quotient.low);
 }
 
-// Побитовое NOT (~)
-Int128 Int128::operator~() const {
-    return Int128(~high, ~low);
-}
-
-// Константы 0 и 1
-const Int128 Int128::ZERO = Int128(0);
-const Int128 Int128::ONE  = Int128(1);
-
-// Битовый сдвиг влево
-Int128 Int128::operator<<(int shift) const {
-    if (shift == 0) {
-        return *this;
-    }
-    Int128 result;
-    if (shift >= 64) {
-        result.high = static_cast<int64_t>(low) << (shift - 64);
-    } else {
-        result.high = static_cast<int64_t>(high << shift) | static_cast<int64_t>(low >> (64 - shift));
-        result.low  = low << shift;
-    }
-    return result;
-}
-Int128 &Int128::operator<<=(int shift) {
-    *this = *this << shift;
+Int128& Int128::operator+=(const Int128& other) {
+    *this = *this + other;
     return *this;
 }
 
-// Битовый сдвиг вправо
-Int128 Int128::operator>>(int shift) const {
-    if (shift == 0) {
-        return *this;
-    }
-    Int128 result;
-    if (shift >= 64) {
-        result.low = static_cast<uint64_t>(high) >> (shift - 64);
-    } else {
-        result.low  = (low >> shift) | (high << (64 - shift));
-        result.high = static_cast<int64_t>(static_cast<uint64_t>(high) >> shift);
-    }
-    return result;
-}
-Int128 &Int128::operator>>=(int shift) {
-    *this = *this >> shift;
+Int128& Int128::operator-=(const Int128& other) {
+    *this = *this - other;
     return *this;
 }
 
-// Остаток от деления: %, %=
-Int128 Int128::operator%(const Int128 &rhs) const {
-    return *this - (*this / rhs) * rhs;
-}
-Int128 &Int128::operator%=(const Int128 &rhs) {
-    *this = *this % rhs;
+Int128& Int128::operator*=(const Int128& other) {
+    *this = *this * other;
     return *this;
 }
 
-// Сравнение: <, <=
-bool Int128::operator<(const Int128 &rhs) const {
-    if (high == rhs.high) {
-        return low < rhs.low;
+Int128& Int128::operator/=(const Int128& other) {
+    *this = *this / other;
+    return *this;
+}
+bool Int128::operator==(const Int128& other) const {
+    return high == other.high && low == other.low;
+}
+bool Int128::operator!=(const Int128& other) const {
+    return !(*this == other);
+}
+bool Int128::operator<(const Int128& other) const {
+    if (high != other.high) {
+        return high < other.high;
     }
-    return high < rhs.high;
-}
-bool Int128::operator<=(const Int128 &rhs) const {
-    return *this < rhs || *this == rhs;
-}
 
-// Сравнение: >, >=
-bool Int128::operator>(const Int128 &rhs) const {
-    return rhs < *this;
+    return low < other.low;
 }
-bool Int128::operator>=(const Int128 &rhs) const {
-    return rhs <= *this;
+bool Int128::operator<=(const Int128& other) const {
+    return *this < other || *this == other;
 }
-
-// Сравнение побитовое (беззнаковое): <, <=
-bool Int128::bit_lt(const Int128 &rhs) const {
-    if (high == rhs.high) {
-        return low < rhs.low;
+bool Int128::operator>(const Int128& other) const {
+    return other < *this;
+}
+bool Int128::operator>=(const Int128& other) const {
+    return other <= *this;
+}
+std::ostream& operator<<(std::ostream& out, const Int128& value) {
+    return out << value.str();
+}
+std::ostream& operator<<(std::ostream& out, const Expression& expression) {
+    expression.print(out);
+    return out;
+}
+Const::Const(const Int128& value) : value(value) {
+}
+Const::Const(int64_t value) : value(value) {
+}
+Const::Const(std::string_view value) : value(value) {
+}
+Int128 Const::eval(const Variables&) const {
+    return value;
+}
+Expression* Const::clone() const {
+    return new Const(*this);
+}
+void Const::print(std::ostream& out) const {
+    out << value;
+}
+Variable::Variable(std::string name) : name(std::move(name)) {
+}
+Int128 Variable::eval(const Variables& variables) const {
+    return variables.at(name);
+}
+Expression* Variable::clone() const {
+    return new Variable(*this);
+}
+void Variable::print(std::ostream& out) const {
+    out << name;
+}
+Negate::Negate(const Expression& expression)
+    : expression(expression.clone()) {
+}
+Negate::Negate(const Negate& other)
+    : expression(other.expression->clone()) {
+}
+Negate& Negate::operator=(const Negate& other) {
+    if (this != &other) {
+        expression.reset(other.expression->clone());
     }
-    return static_cast<uint64_t>(high) < static_cast<uint64_t>(rhs.high);
-}
-bool Int128::bit_le(const Int128 &rhs) const {
-    return bit_lt(rhs) || *this == rhs;
-}
 
-// Побитовое И: &, &=
-Int128 Int128::operator&(const Int128 &rhs) const {
-    return Int128(high & rhs.high, low & rhs.low);
-}
-Int128 &Int128::operator&=(const Int128 &rhs) {
-    *this = *this & rhs;
     return *this;
 }
-
-// Побитовое ИЛИ: |, |=
-Int128 Int128::operator|(const Int128 &rhs) const {
-    return Int128(high | rhs.high, low | rhs.low);
+Int128 Negate::eval(const Variables& variables) const {
+    return -expression->eval(variables);
 }
-Int128 &Int128::operator|=(const Int128 &rhs) {
-    *this = *this | rhs;
-    return *this;
+Expression* Negate::clone() const {
+    return new Negate(*this);
 }
-
-// Модуль числа: abs()
-Int128 Int128::abs() const {
-    if (high < 0) {
-        return -*this;
+void Negate::print(std::ostream& out) const {
+    out << "(-" << *expression << ")";
+}
+BinaryOperation::BinaryOperation(const Expression& left, const Expression& right)
+    : left(left.clone()),
+      right(right.clone()) {
+}
+BinaryOperation::BinaryOperation(const BinaryOperation& other)
+    : left(other.left->clone()),
+      right(other.right->clone()) {
+}
+BinaryOperation& BinaryOperation::operator=(const BinaryOperation& other) {
+    if (this != &other) {
+        left.reset(other.left->clone());
+        right.reset(other.right->clone());
     }
+
     return *this;
+}
+Add::Add(const Expression& left, const Expression& right)
+    : BinaryOperation(left, right) {
+}
+Int128 Add::eval(const Variables& variables) const {
+    return left->eval(variables) + right->eval(variables);
+}
+Expression* Add::clone() const {
+    return new Add(*this);
+}
+void Add::print(std::ostream& out) const {
+    out << "(" << *left << " + " << *right << ")";
+}
+Subtract::Subtract(const Expression& left, const Expression& right)
+    : BinaryOperation(left, right) {
+}
+Int128 Subtract::eval(const Variables& variables) const {
+    return left->eval(variables) - right->eval(variables);
+}
+Expression* Subtract::clone() const {
+    return new Subtract(*this);
+}
+void Subtract::print(std::ostream& out) const {
+    out << "(" << *left << " - " << *right << ")";
+}
+Multiply::Multiply(const Expression& left, const Expression& right)
+    : BinaryOperation(left, right) {
+}
+Int128 Multiply::eval(const Variables& variables) const {
+    return left->eval(variables) * right->eval(variables);
+}
+Expression* Multiply::clone() const {
+    return new Multiply(*this);
+}
+void Multiply::print(std::ostream& out) const {
+    out << "(" << *left << " * " << *right << ")";
+}
+Divide::Divide(const Expression& left, const Expression& right)
+    : BinaryOperation(left, right) {
+}
+Int128 Divide::eval(const Variables& variables) const {
+    return left->eval(variables) / right->eval(variables);
+}
+Expression* Divide::clone() const {
+    return new Divide(*this);
+}
+void Divide::print(std::ostream& out) const {
+    out << "(" << *left << " / " << *right << ")";
+}
+Negate operator-(const Expression& expression) {
+    return Negate(expression);
+}
+Add operator+(const Expression& left, const Expression& right) {
+    return Add(left, right);
+}
+Subtract operator-(const Expression& left, const Expression& right) {
+    return Subtract(left, right);
+}
+Multiply operator*(const Expression& left, const Expression& right) {
+    return Multiply(left, right);
+}
+Divide operator/(const Expression& left, const Expression& right) {
+    return Divide(left, right);
 }
