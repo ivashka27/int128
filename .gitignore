@@ -1,0 +1,15 @@
+build/
+bin/
+lib/
+*.o
+*.obj
+*.exe
+*.out
+*.a
+*.so
+*.dll
+*.dylib
+*.user
+*.suo
+.vscode/
+.idea/
